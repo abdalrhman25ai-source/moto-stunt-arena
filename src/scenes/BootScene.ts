@@ -33,9 +33,11 @@ export class BootScene extends Phaser.Scene {
 
     // Real 2D visual assets (zero programmatic art)
     this.load.image('desert_canyon_bg', 'assets/desert_canyon_bg.jpg');
-    this.load.image('track_tile', 'assets/track_tile.png');
+    this.load.image('road_surface', 'assets/road_surface.png');
+    this.load.image('earth_fill', 'assets/earth_fill.png');
     this.load.image('bike_chassis', 'assets/bike_chassis.png');
     this.load.image('bike_wheel', 'assets/bike_wheel.png');
+    this.load.image('ui_button', 'assets/ui_button.png');
   }
 
   create(): void {

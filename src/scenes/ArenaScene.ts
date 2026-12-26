@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH } from '../config/gameConfig';
 import { StuntBike } from '../entities/StuntBike';
-import type { BikeStats, TrackSegmentDef } from '../types/game';
+import type { BikeStats } from '../types/game';
 
 const STARTER_BIKE_STATS: BikeStats = {
   id: 'starter_dirt_bike',
@@ -12,6 +12,13 @@ const STARTER_BIKE_STATS: BikeStats = {
   suspensionStiffness: 0.16,
   suspensionDamping: 0.22,
 };
+
+interface TouchControlState {
+  throttle: boolean;
+  brake: boolean;
+  leanBack: boolean;
+  leanForward: boolean;
+}
 
 export class ArenaScene extends Phaser.Scene {
   private bike!: StuntBike;
@@ -25,6 +32,13 @@ export class ArenaScene extends Phaser.Scene {
     r: Phaser.Input.Keyboard.Key;
   };
 
+  private readonly touchState: TouchControlState = {
+    throttle: false,
+    brake: false,
+    leanBack: false,
+    leanForward: false,
+  };
+
   private speedText!: Phaser.GameObjects.Text;
   private stuntCountText!: Phaser.GameObjects.Text;
   private stuntPopupText!: Phaser.GameObjects.Text;
@@ -35,10 +49,8 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   create(): void {
-    // World bounds (wide side-scrolling arena)
     this.matter.world.setBounds(0, -1200, 9000, 2600, 64, true, true, false, false);
 
-    // Parallax desert canyon backdrop
     this.bg = this.add
       .tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'desert_canyon_bg')
       .setOrigin(0, 0)
@@ -47,7 +59,6 @@ export class ArenaScene extends Phaser.Scene {
 
     this.buildTrack();
 
-    // Spawn player bike
     this.bike = new StuntBike(this, 260, 420, STARTER_BIKE_STATS);
     this.bike.onStunt((event) => {
       this.totalStunts += event.count;
@@ -55,12 +66,10 @@ export class ArenaScene extends Phaser.Scene {
       this.showStuntPopup(event.label);
     });
 
-    // Camera follow
     this.cameras.main.setBounds(0, -600, 9000, 1800);
     this.cameras.main.startFollow(this.bike.chassisBody.position as Phaser.Math.Vector2, true, 0.12, 0.12);
     this.cameras.main.setFollowOffset(-220, 60);
 
-    // Keyboard input
     if (this.input.keyboard) {
       this.cursors = this.input.keyboard.createCursorKeys();
       this.keys = {
@@ -73,40 +82,91 @@ export class ArenaScene extends Phaser.Scene {
     }
 
     this.createHud();
+    this.createTouchControls();
   }
 
   private buildTrack(): void {
-    const segments: TrackSegmentDef[] = [
-      { x: 450, y: 710, width: 1000, height: 420, angleDeg: 0 },
-      { x: 1180, y: 645, width: 600, height: 420, angleDeg: -14 },
-      { x: 1750, y: 615, width: 660, height: 420, angleDeg: 6 },
-      { x: 2420, y: 685, width: 820, height: 420, angleDeg: 0 },
+    // Connected waypoints: each segment top surface runs smoothly from point i to point i+1
+    const waypoints: Array<{ x: number; y: number }> = [
+      { x: -100, y: 520 },
+      { x: 920, y: 520 },
+      { x: 1480, y: 390 },
+      { x: 2080, y: 455 },
+      { x: 2820, y: 455 },
       // Launch ramp
-      { x: 3050, y: 605, width: 580, height: 420, angleDeg: -18 },
+      { x: 3340, y: 295 },
       // Landing zone after big jump
-      { x: 3920, y: 690, width: 960, height: 420, angleDeg: 8 },
-      { x: 4820, y: 740, width: 1000, height: 420, angleDeg: 0 },
+      { x: 3560, y: 440 },
+      { x: 4460, y: 550 },
+      { x: 5300, y: 550 },
       // Second steeper stunt ramp
-      { x: 5550, y: 640, width: 620, height: 420, angleDeg: -22 },
-      { x: 6520, y: 700, width: 1080, height: 420, angleDeg: 6 },
-      { x: 7600, y: 740, width: 1240, height: 420, angleDeg: 0 },
+      { x: 5840, y: 335 },
+      { x: 6160, y: 450 },
+      { x: 7160, y: 540 },
+      { x: 8400, y: 540 },
     ];
 
-    for (const seg of segments) {
-      const rad = Phaser.Math.DegToRad(seg.angleDeg);
+    const roadHeight = 112;
+    const earthHeight = 620;
+    const physicsThickness = 140;
 
-      this.matter.add.rectangle(seg.x, seg.y, seg.width, seg.height, {
-        isStatic: true,
-        angle: rad,
-        friction: 0.9,
-        restitution: 0.05,
-        label: 'ground',
-      });
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      const p1 = waypoints[i];
+      const p2 = waypoints[i + 1];
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const segLen = Math.hypot(dx, dy) + 18;
+      const rad = Math.atan2(dy, dx);
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
 
+      // Normal pointing downward into the ground
+      const nx = -Math.sin(rad);
+      const ny = Math.cos(rad);
+
+      // Physics static body aligned so its top edge matches the road surface
+      this.matter.add.rectangle(
+        midX + nx * (physicsThickness / 2 + 18),
+        midY + ny * (physicsThickness / 2 + 18),
+        segLen,
+        physicsThickness,
+        {
+          isStatic: true,
+          angle: rad,
+          friction: 0.9,
+          restitution: 0.05,
+          label: 'ground',
+        }
+      );
+
+      // Deep seamless rocky earth fill below the road (never repeats guardrail)
       this.add
-        .tileSprite(seg.x, seg.y, seg.width, seg.height, 'track_tile')
+        .tileSprite(
+          midX + nx * (earthHeight / 2 + 44),
+          midY + ny * (earthHeight / 2 + 44),
+          segLen + 36,
+          earthHeight,
+          'earth_fill'
+        )
         .setRotation(rad)
-        .setDepth(5);
+        .setDepth(4);
+
+      // Joint patch at waypoint to fill any V-wedge between angled earth segments
+      this.add
+        .tileSprite(p2.x, p2.y + earthHeight / 2 + 44, 240, earthHeight, 'earth_fill')
+        .setDepth(3);
+
+      // Top road surface strip (guardrail + asphalt, exact 112px height, no vertical repeat)
+      this.add
+        .tileSprite(
+          midX + nx * (roadHeight / 2 - 22),
+          midY + ny * (roadHeight / 2 - 22),
+          segLen,
+          roadHeight,
+          'road_surface'
+        )
+        .setRotation(rad)
+        .setDepth(6);
     }
   }
 
@@ -158,6 +218,93 @@ export class ArenaScene extends Phaser.Scene {
       .setAlpha(0);
   }
 
+  private createTouchControls(): void {
+    const makeHoldButton = (
+      x: number,
+      y: number,
+      label: string,
+      size: number,
+      onChange: (pressed: boolean) => void
+    ) => {
+      const btn = this.add
+        .image(x, y, 'ui_button')
+        .setDisplaySize(size, size)
+        .setScrollFactor(0)
+        .setDepth(100)
+        .setAlpha(0.86)
+        .setInteractive({ useHandCursor: true });
+
+      const txt = this.add
+        .text(x, y, label, {
+          fontSize: size > 100 ? '24px' : '28px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+          stroke: '#0f172a',
+          strokeThickness: 4,
+        })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(101);
+
+      const press = () => {
+        btn.setAlpha(1).setDisplaySize(size * 0.93, size * 0.93);
+        txt.setScale(0.93);
+        onChange(true);
+      };
+      const release = () => {
+        btn.setAlpha(0.86).setDisplaySize(size, size);
+        txt.setScale(1);
+        onChange(false);
+      };
+
+      btn.on('pointerdown', press);
+      btn.on('pointerup', release);
+      btn.on('pointerout', release);
+      btn.on('pointercancel', release);
+    };
+
+    // Left side: Air stunt / lean controls
+    makeHoldButton(105, 620, '↺', 104, (v) => {
+      this.touchState.leanBack = v;
+    });
+    makeHoldButton(230, 620, '↻', 104, (v) => {
+      this.touchState.leanForward = v;
+    });
+
+    // Right side: Brake & Gas
+    makeHoldButton(1025, 620, 'BRAKE', 104, (v) => {
+      this.touchState.brake = v;
+    });
+    makeHoldButton(1165, 620, 'GAS', 116, (v) => {
+      this.touchState.throttle = v;
+    });
+
+    // Top-right Reset button for mobile
+    const resetBtn = this.add
+      .image(1220, 88, 'ui_button')
+      .setDisplaySize(68, 68)
+      .setScrollFactor(0)
+      .setDepth(100)
+      .setAlpha(0.85)
+      .setInteractive({ useHandCursor: true });
+
+    this.add
+      .text(1220, 88, 'R', {
+        fontSize: '22px',
+        fontStyle: 'bold',
+        color: '#fbbf24',
+        stroke: '#0f172a',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0)
+      .setDepth(101);
+
+    resetBtn.on('pointerdown', () => {
+      this.bike.reset();
+    });
+  }
+
   private showStuntPopup(label: string): void {
     this.stuntPopupText.setText(label).setAlpha(1).setScale(0.8);
     this.tweens.killTweensOf(this.stuntPopupText);
@@ -172,10 +319,12 @@ export class ArenaScene extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     const controls = {
-      throttle: Boolean(this.cursors?.up.isDown || this.keys?.w.isDown),
-      brake: Boolean(this.cursors?.down.isDown || this.keys?.s.isDown),
-      leanBack: Boolean(this.cursors?.left.isDown || this.keys?.a.isDown),
-      leanForward: Boolean(this.cursors?.right.isDown || this.keys?.d.isDown),
+      throttle: Boolean(this.cursors?.up.isDown || this.keys?.w.isDown || this.touchState.throttle),
+      brake: Boolean(this.cursors?.down.isDown || this.keys?.s.isDown || this.touchState.brake),
+      leanBack: Boolean(this.cursors?.left.isDown || this.keys?.a.isDown || this.touchState.leanBack),
+      leanForward: Boolean(
+        this.cursors?.right.isDown || this.keys?.d.isDown || this.touchState.leanForward
+      ),
     };
 
     if (this.keys?.r && Phaser.Input.Keyboard.JustDown(this.keys.r)) {
@@ -184,16 +333,12 @@ export class ArenaScene extends Phaser.Scene {
 
     this.bike.update(delta, controls);
 
-    // Respawn if fallen off the canyon
     const pos = this.bike.getPosition();
     if (pos.y > 1200) {
       this.bike.reset();
     }
 
-    // Parallax scroll
     this.bg.tilePositionX = this.cameras.main.scrollX * 0.25;
-
-    // Update HUD
     this.speedText.setText(`SPEED: ${this.bike.getSpeedKmh()} KM/H`);
   }
 }
